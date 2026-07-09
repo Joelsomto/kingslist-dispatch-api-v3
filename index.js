@@ -80,16 +80,30 @@ function isProviderSuccess(response) {
   return true;
 }
 
+function providerErrorMessage(error) {
+  if (!error.response) {
+    return error.message;
+  }
+
+  return `Provider HTTP ${error.response.status}: ${compact(error.response.data || error.message)}`;
+}
+
+function isNonRetryableProviderError(error) {
+  const status = error.response?.status;
+  return status === 400 || status === 401 || status === 403;
+}
+
 class DispatchWorker {
   constructor() {
     this.apiBaseUrl = process.env.API_BASE_URL || 'https://kingslist.pro/app/default/api';
     this.espeesEndpoint = process.env.ESPEES_ENDPOINT || 'https://web.espees.org/api/notifications/send/kingslist';
-    this.espeesApiToken = process.env.ESPEES_API_TOKEN || '';
+    this.espeesApiToken = (process.env.ESPEES_API_TOKEN || '').trim();
     this.pollIntervalMs = envInt('POLL_INTERVAL_MS', 60000);
     this.rateLimitDelayMs = envInt('RATE_LIMIT_DELAY_MS', 900);
     this.maxAttempts = envInt('MAX_ATTEMPTS', 3);
     this.requestTimeoutMs = envInt('REQUEST_TIMEOUT_MS', 45000);
     this.dryRun = String(process.env.DRY_RUN || 'false').toLowerCase() === 'true';
+    this.processFailedJobs = String(process.env.PROCESS_FAILED_JOBS || 'false').toLowerCase() === 'true';
     this.isProcessing = false;
     this.http = axios.create({ timeout: this.requestTimeoutMs });
   }
@@ -102,7 +116,13 @@ class DispatchWorker {
 
   async getPendingJobs() {
     const response = await this.http.get(`${this.apiBaseUrl}/getDispatchQueue.php`);
-    return response.data?.data || [];
+    const jobs = response.data?.data || [];
+
+    if (this.processFailedJobs) {
+      return jobs;
+    }
+
+    return jobs.filter((job) => job.status === 'pending');
   }
 
   async updateJobStatus(jobId, status, error = null) {
@@ -199,14 +219,24 @@ class DispatchWorker {
         return response;
       } catch (err) {
         lastError = err;
-        logger.warn(`Attempt ${attempt}/${this.maxAttempts} failed for ${job.kc_id}: ${err.message}`);
+        logger.warn(`Attempt ${attempt}/${this.maxAttempts} failed for ${job.kc_id}: ${providerErrorMessage(err)}`);
+
+        if (isNonRetryableProviderError(err)) {
+          break;
+        }
+
         if (attempt < this.maxAttempts) {
           await sleep(1000 * attempt);
         }
       }
     }
 
-    throw lastError || new Error(`Failed after ${this.maxAttempts} attempts.`);
+    if (lastError) {
+      lastError.message = providerErrorMessage(lastError);
+      throw lastError;
+    }
+
+    throw new Error(`Failed after ${this.maxAttempts} attempts.`);
   }
 
   groupByDispatch(jobs) {
@@ -290,6 +320,7 @@ class DispatchWorker {
     logger.info(`API base: ${this.apiBaseUrl}`);
     logger.info(`Espees endpoint: ${this.espeesEndpoint}`);
     logger.info(`Dry run: ${this.dryRun}`);
+    logger.info(`Process failed jobs: ${this.processFailedJobs}`);
 
     this.processJobs();
     setInterval(() => this.processJobs(), this.pollIntervalMs);

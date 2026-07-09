@@ -32,7 +32,10 @@ MAX_ATTEMPTS=3
 REQUEST_TIMEOUT_MS=45000
 LOG_LEVEL=info
 DRY_RUN=false
+PROCESS_FAILED_JOBS=false
 ```
+
+By default the worker processes only `pending` rows. Set `PROCESS_FAILED_JOBS=true` only when intentionally retrying failed queue rows.
 
 ## Commands
 
