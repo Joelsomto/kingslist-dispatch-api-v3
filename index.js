@@ -101,9 +101,12 @@ class DispatchWorker {
     this.pollIntervalMs = envInt('POLL_INTERVAL_MS', 60000);
     this.rateLimitDelayMs = envInt('RATE_LIMIT_DELAY_MS', 900);
     this.maxAttempts = envInt('MAX_ATTEMPTS', 3);
+    this.maxJobsPerRun = envInt('MAX_JOBS_PER_RUN', 0);
     this.requestTimeoutMs = envInt('REQUEST_TIMEOUT_MS', 45000);
     this.dryRun = String(process.env.DRY_RUN || 'false').toLowerCase() === 'true';
-    this.processFailedJobs = String(process.env.PROCESS_FAILED_JOBS || 'false').toLowerCase() === 'true';
+    this.processFailedJobs = String(process.env.PROCESS_FAILED_JOBS || 'true').toLowerCase() === 'true';
+    this.runOnce = String(process.env.RUN_ONCE || 'false').toLowerCase() === 'true';
+    this.targetDmsgId = process.env.TARGET_DMSG_ID || '';
     this.isProcessing = false;
     this.http = axios.create({ timeout: this.requestTimeoutMs });
   }
@@ -118,11 +121,15 @@ class DispatchWorker {
     const response = await this.http.get(`${this.apiBaseUrl}/getDispatchQueue.php`);
     const jobs = response.data?.data || [];
 
-    if (this.processFailedJobs) {
-      return jobs;
-    }
+    const filteredJobs = this.processFailedJobs
+      ? jobs
+      : jobs.filter((job) => job.status === 'pending');
 
-    return jobs.filter((job) => job.status === 'pending');
+    const targetedJobs = this.targetDmsgId
+      ? filteredJobs.filter((job) => String(job.dmsg_id) === String(this.targetDmsgId))
+      : filteredJobs;
+
+    return this.maxJobsPerRun > 0 ? targetedJobs.slice(0, this.maxJobsPerRun) : targetedJobs;
   }
 
   async updateJobStatus(jobId, status, error = null) {
@@ -321,6 +328,19 @@ class DispatchWorker {
     logger.info(`Espees endpoint: ${this.espeesEndpoint}`);
     logger.info(`Dry run: ${this.dryRun}`);
     logger.info(`Process failed jobs: ${this.processFailedJobs}`);
+    logger.info(`Run once: ${this.runOnce}`);
+    logger.info(`Target dispatch: ${this.targetDmsgId || 'all'}`);
+    logger.info(`Max jobs per run: ${this.maxJobsPerRun || 'unlimited'}`);
+
+    if (this.runOnce) {
+      this.processJobs()
+        .then(() => process.exit(0))
+        .catch((err) => {
+          logger.error(`Run once failed: ${err.message}`);
+          process.exit(1);
+        });
+      return;
+    }
 
     this.processJobs();
     setInterval(() => this.processJobs(), this.pollIntervalMs);

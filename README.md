@@ -29,13 +29,16 @@ ESPEES_API_TOKEN=replace-with-espees-api-token
 POLL_INTERVAL_MS=60000
 RATE_LIMIT_DELAY_MS=900
 MAX_ATTEMPTS=3
+MAX_JOBS_PER_RUN=0
 REQUEST_TIMEOUT_MS=45000
 LOG_LEVEL=info
 DRY_RUN=false
-PROCESS_FAILED_JOBS=false
+PROCESS_FAILED_JOBS=true
+RUN_ONCE=false
+TARGET_DMSG_ID=
 ```
 
-By default the worker processes only `pending` rows. Set `PROCESS_FAILED_JOBS=true` only when intentionally retrying failed queue rows.
+By default the worker processes `pending` and `failed` rows because Kingslist retries failed queue rows through the same queue endpoint. Set `RUN_ONCE=true`, `TARGET_DMSG_ID`, and/or `MAX_JOBS_PER_RUN` only for local testing.
 
 ## Commands
 
