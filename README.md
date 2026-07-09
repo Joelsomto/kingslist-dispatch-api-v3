@@ -24,6 +24,8 @@ Copy `.env.example` to `.env` locally or set these values in Render:
 
 ```env
 API_BASE_URL=https://kingslist.pro/app/default/api
+DISPATCH_BRIDGE_URL=https://kingslist.pro/kingslist_api/api/espeessend/dispatch-bridge.php
+DISPATCH_BRIDGE_TOKEN=replace-with-worker-bridge-token
 ESPEES_ENDPOINT=https://web.espees.org/api/notifications/send/kingslist
 ESPEES_API_TOKEN=replace-with-espees-api-token
 POLL_INTERVAL_MS=60000
@@ -39,6 +41,8 @@ TARGET_DMSG_ID=
 ```
 
 By default the worker processes `pending` and `failed` rows because Kingslist retries failed queue rows through the same queue endpoint. Set `RUN_ONCE=true`, `TARGET_DMSG_ID`, and/or `MAX_JOBS_PER_RUN` only for local testing.
+
+When `DISPATCH_BRIDGE_URL` is set, the worker sends notifications through the Kingslist PHP bridge. This is the preferred Render setup because Espees accepts requests from the Kingslist server.
 
 ## Commands
 
@@ -58,4 +62,4 @@ Start command:
 npm start
 ```
 
-Set `ESPEES_API_TOKEN` in Render secrets/environment variables. Do not commit real tokens.
+Set `DISPATCH_BRIDGE_URL` and `DISPATCH_BRIDGE_TOKEN` in Render secrets/environment variables. Do not commit real tokens. `ESPEES_API_TOKEN` is only required if the worker calls Espees directly without the bridge.
