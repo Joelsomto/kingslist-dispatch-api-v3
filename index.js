@@ -67,6 +67,10 @@ function formatMessage(raw, fullname, username) {
     message = he.decode(message);
   }
 
+  if (/<(?:pledge_amount|amount)>/i.test(message)) {
+    throw new Error('Unresolved pledge amount tag in queued message.');
+  }
+
   return message;
 }
 
