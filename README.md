@@ -44,7 +44,9 @@ RUN_ONCE=false
 TARGET_DMSG_ID=
 ```
 
-By default the worker processes `pending` and `failed` rows because Kingslist retries failed queue rows through the same queue endpoint. Set `RUN_ONCE=true`, `TARGET_DMSG_ID`, and/or `MAX_JOBS_PER_RUN` only for local testing.
+By default the worker processes pending jobs and retryable failed jobs. HTTP 408, HTTP 429, server errors, and network failures remain retryable. Other HTTP 4xx responses and invalid local message data are permanent failures: their existing queue `error` field stores a `[permanent]` prefix, and later polls exclude them even after a worker restart. Deploy `getDispatchQueue.php` (returns `error`) and `setDispatchStatus.php` (persists `error`) alongside this worker. Failed rows remain visible in reports; explicitly resetting a corrected job to `pending` makes it eligible again. No database migration is needed. Older failed rows without saved error details must be attempted once to classify them.
+
+Set `RUN_ONCE=true`, `TARGET_DMSG_ID`, and/or `MAX_JOBS_PER_RUN` only for local testing.
 
 Keep `KINGSCHAT_API_KEY` in Render's secret environment and never commit it. No user refresh token is sent to the new Messages API.
 
@@ -67,3 +69,4 @@ npm start
 ```
 
 Set `KINGSCHAT_API_KEY` in Render's secret environment variables. Do not commit the key. Confirm the project scope and recipient authorization requirements before deploying the new sender.
+

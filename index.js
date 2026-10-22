@@ -68,7 +68,7 @@ function formatMessage(raw, fullname, username) {
   }
 
   if (/<(?:pledge_amount|amount)>/i.test(message)) {
-    throw new Error('Unresolved pledge amount tag in queued message.');
+    throw permanentError('Unresolved pledge amount tag in queued message.');
   }
 
   return message;
@@ -94,9 +94,23 @@ function isNonRetryableProviderError(error) {
   return status >= 400 && status < 500 && status !== 408 && status !== 429;
 }
 
+function permanentError(message) {
+  const error = new Error(message);
+  error.nonRetryable = true;
+  return error;
+}
+
+function isRetryableJob(job) {
+  if (job.status !== 'failed') return true;
+  const error = String(job.error || '');
+  if (error.startsWith('[permanent] ')) return false;
+  const match = error.match(/Provider HTTP (\d{3})\b/);
+  return !match || !isNonRetryableProviderError({ response: { status: Number(match[1]) } });
+}
+
 function buildKingsChatPayload(job, message) {
-  if (!job.kc_id) throw new Error('Missing kc_id (KingsChat profile.id) for queued job.');
-  if (!message.trim()) throw new Error('Message must contain visible text.');
+  if (!job.kc_id) throw permanentError('Missing kc_id (KingsChat profile.id) for queued job.');
+  if (!message.trim()) throw permanentError('Message must contain visible text.');
   const senderId = String(job.sender_kc_id || '').trim();
   if (!/^[a-f0-9]{24}$/i.test(senderId)) {
     const error = new Error('Missing sender_kc_id: the campaign owner must have a linked KingsChat profile. No message was sent.');
@@ -143,7 +157,7 @@ class DispatchWorker {
 
   async getPendingJobs() {
     const response = await this.http.get(`${this.apiBaseUrl}/getDispatchQueue.php`);
-    const jobs = response.data?.data || [];
+    const jobs = (response.data?.data || []).filter(isRetryableJob);
 
     const filteredJobs = this.processFailedJobs
       ? jobs
@@ -161,7 +175,7 @@ class DispatchWorker {
       await this.http.post(`${this.apiBaseUrl}/setDispatchStatus.php`, {
         id: jobId,
         status,
-        error: error ? compact(error.message || error) : null
+        error: error ? compact(`${isNonRetryableProviderError(error) ? '[permanent] ' : ''}${error.message || error}`) : null
       });
       logger.info(`Updated queue job ${jobId} to ${status}`);
     } catch (err) {
@@ -352,6 +366,7 @@ class DispatchWorker {
     logger.info('Sender mode: campaign owner KingsChat profile (sender_kc_id)');
     logger.info(`Dry run: ${this.dryRun}`);
     logger.info(`Process failed jobs: ${this.processFailedJobs}`);
+    logger.info('Retry policy: permanent failures excluded; temporary failures remain retryable');
     logger.info(`Run once: ${this.runOnce}`);
     logger.info(`Target dispatch: ${this.targetDmsgId || 'all'}`);
     logger.info(`Max jobs per run: ${this.maxJobsPerRun || 'unlimited'}`);
@@ -387,8 +402,11 @@ if (require.main === module) {
 }
 
 module.exports = {
+  DispatchWorker,
   buildKingsChatPayload,
   formatMessage,
   isNonRetryableProviderError,
+  isRetryableJob,
   isProviderSuccess
 };
+
