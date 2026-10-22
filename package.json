@@ -1,12 +1,12 @@
 {
   "name": "kingslist-dispatch-api-v3",
   "version": "1.0.0",
-  "description": "Kingslist dispatch worker for the Espees Kingslist notification endpoint.",
+  "description": "Kingslist dispatch worker for the KingsChat developer messages API.",
   "main": "index.js",
   "scripts": {
     "start": "node index.js",
     "check": "node --check index.js",
-    "test": "npm run check"
+    "test": "npm run check && node --test"
   },
   "keywords": [
     "kingslist",
@@ -26,3 +26,4 @@
     "node": ">=18"
   }
 }
+

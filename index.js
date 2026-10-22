@@ -77,11 +77,7 @@ function formatMessage(raw, fullname, username) {
 function isProviderSuccess(response) {
   const body = response.data;
   if (response.status < 200 || response.status >= 300) return false;
-  if (body && typeof body === 'object') {
-    if (body.success === false) return false;
-    if (String(body.status || '').toLowerCase() === 'error') return false;
-  }
-  return true;
+  return body?.status === 'ok' && typeof body?.message?.id === 'string' && body.message.id.length > 0;
 }
 
 function providerErrorMessage(error) {
@@ -94,16 +90,26 @@ function providerErrorMessage(error) {
 
 function isNonRetryableProviderError(error) {
   const status = error.response?.status;
-  return status === 400 || status === 401 || status === 403;
+  return status >= 400 && status < 500 && status !== 408 && status !== 429;
+}
+
+function buildKingsChatPayload(job, message) {
+  if (!job.kc_id) throw new Error('Missing kc_id (KingsChat profile.id) for queued job.');
+  if (!message.trim()) throw new Error('Message must contain visible text.');
+
+  const payload = {
+    recipient_id: String(job.kc_id),
+    message: { body: { text: { body: message } } }
+  };
+
+  return payload;
 }
 
 class DispatchWorker {
   constructor() {
     this.apiBaseUrl = process.env.API_BASE_URL || 'https://kingslist.pro/app/default/api';
-    this.dispatchBridgeUrl = process.env.DISPATCH_BRIDGE_URL || '';
-    this.dispatchBridgeToken = (process.env.DISPATCH_BRIDGE_TOKEN || '').trim();
-    this.espeesEndpoint = process.env.ESPEES_ENDPOINT || 'https://web.espees.org/api/notifications/send/kingslist';
-    this.espeesApiToken = (process.env.ESPEES_API_TOKEN || '').trim();
+    this.kingsChatEndpoint = process.env.KINGSCHAT_API_ENDPOINT || 'https://connect.kingsch.at/developer/api/messages';
+    this.kingsChatApiKey = (process.env.KINGSCHAT_API_KEY || '').trim();
     this.pollIntervalMs = envInt('POLL_INTERVAL_MS', 60000);
     this.rateLimitDelayMs = envInt('RATE_LIMIT_DELAY_MS', 900);
     this.maxAttempts = envInt('MAX_ATTEMPTS', 3);
@@ -122,12 +128,8 @@ class DispatchWorker {
       return;
     }
 
-    if (this.dispatchBridgeUrl && !this.dispatchBridgeToken) {
-      throw new Error('DISPATCH_BRIDGE_TOKEN is required when DISPATCH_BRIDGE_URL is set.');
-    }
-
-    if (!this.dispatchBridgeUrl && !this.espeesApiToken) {
-      throw new Error('ESPEES_API_TOKEN is required unless DISPATCH_BRIDGE_URL is set or DRY_RUN=true.');
+    if (!this.kingsChatApiKey) {
+      throw new Error('KINGSCHAT_API_KEY is required unless DRY_RUN=true.');
     }
   }
 
@@ -196,60 +198,36 @@ class DispatchWorker {
     }
   }
 
-  async submitDirectToEspees(payload) {
-    const response = await this.http.post(this.espeesEndpoint, payload, {
+  async submitToKingsChat(payload) {
+    const response = await this.http.post(this.kingsChatEndpoint, payload, {
       headers: {
         'Content-Type': 'application/json',
-        'API-TOKEN': this.espeesApiToken
+        'Accept': 'application/json',
+        'api-key': this.kingsChatApiKey
       }
     });
 
     if (!isProviderSuccess(response)) {
-      throw new Error(`Provider rejected request: ${compact(response.data)}`);
-    }
-
-    return response;
-  }
-
-  async submitViaBridge(payload) {
-    const response = await this.http.post(this.dispatchBridgeUrl, payload, {
-      headers: {
-        'Content-Type': 'application/json',
-        'X-KINGSLIST-WORKER-TOKEN': this.dispatchBridgeToken
-      }
-    });
-
-    if (!isProviderSuccess(response)) {
-      throw new Error(`Bridge rejected request: ${compact(response.data)}`);
+      const error = new Error(`KingsChat returned an unexpected success response: ${compact(response.data)}`);
+      error.response = response;
+      throw error;
     }
 
     return response;
   }
 
   async submitNotification(job, message) {
-    if (!job.refresh_token) {
-      throw new Error('Missing refresh_token for queued job.');
-    }
-
-    const payload = {
-      refreshToken: job.refresh_token,
-      message,
-      kcID: job.kc_id
-    };
+    const payload = buildKingsChatPayload(job, message);
 
     if (this.dryRun) {
       logger.info(`DRY_RUN accepted job ${job.id} for ${job.kc_id}`);
       return {
         status: 200,
-        data: { dryRun: true, accepted: true }
+        data: { dryRun: true, status: 'ok', message: { id: `dry-run-${job.id}` } }
       };
     }
 
-    if (this.dispatchBridgeUrl) {
-      return this.submitViaBridge(payload);
-    }
-
-    return this.submitDirectToEspees(payload);
+    return this.submitToKingsChat(payload);
   }
 
   async sendWithRetry(job) {
@@ -259,7 +237,7 @@ class DispatchWorker {
     for (let attempt = 1; attempt <= this.maxAttempts; attempt++) {
       try {
         const response = await this.submitNotification(job, message);
-        logger.info(`Notification accepted ${job.kc_id} on attempt ${attempt}: HTTP ${response.status}`);
+        logger.info(`KingsChat accepted ${job.kc_id} on attempt ${attempt}: HTTP ${response.status}, message ${response.data.message.id}`);
         return response;
       } catch (err) {
         lastError = err;
@@ -362,8 +340,8 @@ class DispatchWorker {
     this.validateConfig();
     logger.info('Starting Kingslist Dispatch API v3 worker');
     logger.info(`API base: ${this.apiBaseUrl}`);
-    logger.info(`Dispatch bridge: ${this.dispatchBridgeUrl || 'disabled'}`);
-    logger.info(`Espees endpoint: ${this.espeesEndpoint}`);
+    logger.info(`KingsChat endpoint: ${this.kingsChatEndpoint}`);
+    logger.info('Sender mode: project profile');
     logger.info(`Dry run: ${this.dryRun}`);
     logger.info(`Process failed jobs: ${this.processFailedJobs}`);
     logger.info(`Run once: ${this.runOnce}`);
@@ -385,15 +363,25 @@ class DispatchWorker {
   }
 }
 
-const worker = new DispatchWorker();
-worker.start();
+if (require.main === module) {
+  const worker = new DispatchWorker();
+  worker.start();
 
-process.on('SIGINT', () => {
-  logger.info('Gracefully shutting down...');
-  process.exit(0);
-});
+  process.on('SIGINT', () => {
+    logger.info('Gracefully shutting down...');
+    process.exit(0);
+  });
 
-process.on('SIGTERM', () => {
-  logger.info('Gracefully shutting down...');
-  process.exit(0);
-});
+  process.on('SIGTERM', () => {
+    logger.info('Gracefully shutting down...');
+    process.exit(0);
+  });
+}
+
+module.exports = {
+  buildKingsChatPayload,
+  formatMessage,
+  isNonRetryableProviderError,
+  isProviderSuccess
+};
+
