@@ -89,6 +89,7 @@ function providerErrorMessage(error) {
 }
 
 function isNonRetryableProviderError(error) {
+  if (error.nonRetryable) return true;
   const status = error.response?.status;
   return status >= 400 && status < 500 && status !== 408 && status !== 429;
 }
@@ -96,8 +97,15 @@ function isNonRetryableProviderError(error) {
 function buildKingsChatPayload(job, message) {
   if (!job.kc_id) throw new Error('Missing kc_id (KingsChat profile.id) for queued job.');
   if (!message.trim()) throw new Error('Message must contain visible text.');
+  const senderId = String(job.sender_kc_id || '').trim();
+  if (!/^[a-f0-9]{24}$/i.test(senderId)) {
+    const error = new Error('Missing sender_kc_id: the campaign owner must have a linked KingsChat profile. No message was sent.');
+    error.nonRetryable = true;
+    throw error;
+  }
 
   const payload = {
+    sender_id: senderId,
     recipient_id: String(job.kc_id),
     message: { body: { text: { body: message } } }
   };
@@ -341,7 +349,7 @@ class DispatchWorker {
     logger.info('Starting Kingslist Dispatch API v3 worker');
     logger.info(`API base: ${this.apiBaseUrl}`);
     logger.info(`KingsChat endpoint: ${this.kingsChatEndpoint}`);
-    logger.info('Sender mode: project profile');
+    logger.info('Sender mode: campaign owner KingsChat profile (sender_kc_id)');
     logger.info(`Dry run: ${this.dryRun}`);
     logger.info(`Process failed jobs: ${this.processFailedJobs}`);
     logger.info(`Run once: ${this.runOnce}`);
@@ -384,4 +392,3 @@ module.exports = {
   isNonRetryableProviderError,
   isProviderSuccess
 };
-

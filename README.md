@@ -9,7 +9,7 @@ Kingslist already handles campaign creation and queueing:
 1. `v2/dispatch.php` creates a `dispatch_msg` campaign.
 2. `v2/dispatchMessage.php` expands the campaign into `dispatch_queue` rows.
 3. This worker polls `dispatch_queue` through the existing Kingslist API.
-4. Each recipient is submitted to `POST /developer/api/messages` with the project `api-key`, `recipient_id`, and a text message body.
+4. Each recipient is submitted to `POST /developer/api/messages` with the project `api-key`, the campaign owner's `sender_id`, `recipient_id`, and a text message body.
 5. Queue status and recipient logs continue to be written through the existing Kingslist API endpoints so `history.php` and `recipients-report.php` continue to work.
 
 ## Status Meaning
@@ -20,9 +20,9 @@ The worker marks a recipient successful only when KingsChat returns `status: "ok
 
 ## KingsChat Project Requirements
 
-The API key must belong to a developer project with an approved messages scope. By default the worker omits `sender_id` and sends on behalf of the project profile. Under that scope, each recipient must have authorized the project or have an active direct conversation with its profile; otherwise KingsChat can reject the request with `403 recipient_not_authorized`.
+The API key must belong to a developer project with the approved `messages_on_behalf_of_users` scope. Both the sender and recipient must have completed OAuth authorization for that same project. KingsChat returns `403 sender_not_authorized` or `403 recipient_not_authorized` when either authorization is missing.
 
-This worker currently implements project-profile sending only. Sending on behalf of individual users would require the `messages_on_behalf_of_users` scope, authorization by both parties, and a per-job sender ID in the queue; that mode is not implemented. `kc_id` in the queue must contain KingsChat's `profile.id`, not a username.
+`getDispatchQueue.php` supplies `sender_kc_id` from the campaign owner's record in `users`, after verifying that the queue row belongs to that campaign owner. The worker includes it as `sender_id` for every recipient. A missing or invalid sender ID fails the job; it never falls back to the developer/project account. `kc_id` remains the recipient's KingsChat `profile.id`, not a username. No new database column is required.
 
 ## Environment
 
@@ -67,4 +67,3 @@ npm start
 ```
 
 Set `KINGSCHAT_API_KEY` in Render's secret environment variables. Do not commit the key. Confirm the project scope and recipient authorization requirements before deploying the new sender.
-

@@ -9,13 +9,22 @@ const {
 } = require('../index');
 
 test('builds the documented text-message payload without user refresh tokens', () => {
-  const payload = buildKingsChatPayload({ kc_id: 'recipient-profile-id' }, 'Hello there');
+  const payload = buildKingsChatPayload({ kc_id: 'recipient-profile-id', sender_kc_id: '53919ef273312e7376d64900' }, 'Hello there');
 
   assert.deepEqual(payload, {
+    sender_id: '53919ef273312e7376d64900',
     recipient_id: 'recipient-profile-id',
     message: { body: { text: { body: 'Hello there' } } }
   });
   assert.equal('refreshToken' in payload, false);
+});
+
+test('uses each campaign owner instead of the developer project profile', () => {
+  const first = buildKingsChatPayload({ user_id: 7, kc_id: 'recipient', sender_kc_id: '53919ef273312e7376d64900' }, 'Hello');
+  const second = buildKingsChatPayload({ user_id: 201, kc_id: 'recipient', sender_kc_id: '582c403df916b94bac8764e9' }, 'Hello');
+  assert.notEqual(first.sender_id, second.sender_id);
+  assert.throws(() => buildKingsChatPayload({ user_id: 7, kc_id: 'recipient' }, 'Hello'), /Missing sender_kc_id/);
+  assert.throws(() => buildKingsChatPayload({ user_id: 7, kc_id: 'recipient', sender_kc_id: '7' }, 'Hello'), /Missing sender_kc_id/);
 });
 
 test('requires a KingsChat profile id and visible message text', () => {
@@ -48,4 +57,3 @@ test('does not retry permanent provider errors but retries throttling and server
   assert.equal(isNonRetryableProviderError({ response: { status: 503 } }), false);
   assert.equal(isNonRetryableProviderError(new Error('timeout')), false);
 });
-
